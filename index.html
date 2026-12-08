@@ -237,7 +237,7 @@ td.left .memo{color:var(--muted)}
     <span><i style="background:var(--tmp)"></i>임시 라운딩</span>
     <span><i style="background:var(--visit)"></i>손님방문</span>
     <span><i style="background:var(--green)"></i><b style="color:var(--tr-red)">양도 주중(노벨)</b></span>
-    <span><i style="background:var(--pink)"></i><b style="color:var(--tr-red)">양도 주말(노벨)</b></span>
+    <span><i style="background:var(--pink)"></i><b style="color:var(--tr-red)">양도 주말·공휴일(노벨)</b></span>
     <span><i style="background:var(--blue)"></i><b style="color:var(--tr-red)">양도 다른 골프장</b></span>
   </p>
 
@@ -273,7 +273,7 @@ const CONFIG={
   DB_URL:"https://ceo-schedule-51488-default-rtdb.asia-southeast1.firebasedatabase.app", // 대표님 전용 DB (비서실과 분리)
   PATH:"/ceo.json", LOCAL:"ceo_data"
 };
-const VER=29;
+const VER=31;
 const $=s=>document.querySelector(s);
 const pad=n=>String(n).padStart(2,"0");
 const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -294,8 +294,8 @@ const HOLIDAYS={
  "2026-10-03":"개천절","2026-10-05":"대체공휴일(개천절)","2026-10-09":"한글날",
  "2026-12-25":"성탄절",
  "2027-01-01":"신정",
- "2027-02-05":"설날 연휴","2027-02-06":"설날","2027-02-07":"설날 연휴","2027-02-08":"대체공휴일(설날)",
- "2027-03-01":"삼일절","2027-05-05":"어린이날","2027-05-13":"부처님오신날","2027-06-06":"현충일",
+ "2027-02-06":"설날 연휴","2027-02-07":"설날","2027-02-08":"설날 연휴","2027-02-09":"대체공휴일(설날)",
+ "2027-03-01":"삼일절","2027-05-01":"노동절","2027-05-03":"대체공휴일(노동절)","2027-07-17":"제헌절","2027-07-19":"대체공휴일(제헌절)","2027-05-05":"어린이날","2027-05-13":"부처님오신날","2027-06-06":"현충일",
  "2027-08-15":"광복절","2027-08-16":"대체공휴일(광복절)",
  "2027-09-14":"추석 연휴","2027-09-15":"추석","2027-09-16":"추석 연휴",
  "2027-10-03":"개천절","2027-10-04":"대체공휴일(개천절)","2027-10-09":"한글날","2027-10-11":"대체공휴일(한글날)",
@@ -436,12 +436,14 @@ function virt(mk){
 }
 // 같은 날에는 항상 대표님 일정이 맨 위, 그다음 손님방문·임시 라운딩·양도 순서
 const ORD={ceo:0,visit:1,tmp:2,tr:3};
+// 같은 구분 안에서는 시간 순 (내용의 첫 시간 기준, 시간이 없는 일정은 뒤로)
+const timeKey=x=>{const m=String(x.lines||"").match(/(\d{1,2}):(\d{2})/);return m?m[1].padStart(2,"0")+m[2]:"9999"};
 // 며칠 이어지는 일정(종료일이 있는 일정)은 시작일부터 종료일까지 매일 나오고, "2/4일째"처럼 몇 번째 날인지 붙습니다
 const dayDiff=(a,b)=>Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"))/864e5);
 const itemsOn=k=>{
   const real=state.items.filter(x=>x.date<=k&&(x.end||x.date)>=k).map(x=>
     (!x.end||x.end<=x.date)?x:{...x,_day:dayDiff(x.date,k)+1,_len:dayDiff(x.date,x.end)+1});
-  return real.concat(virt(k.slice(0,7)).filter(x=>x.date===k)).sort((a,b)=>(ORD[a.type]??9)-(ORD[b.type]??9));
+  return real.concat(virt(k.slice(0,7)).filter(x=>x.date===k)).sort((a,b)=>(ORD[a.type]??9)-(ORD[b.type]??9)||timeKey(a).localeCompare(timeKey(b)));
 };
 const virtById=id=>virt(id.slice(2,9)).find(x=>x.id===id);
 
@@ -492,15 +494,17 @@ function itemCourse(x){
   for(const k of ["밀양","포웰","진주","드비치","볼카노"])if(t.includes(k))return k;
   return "노벨";
 }
-// 양도 색: 노벨(고성) 주중=연두, 노벨(고성) 주말=분홍, 그 밖의 골프장=하늘색 (자동)
+// 양도 색: 노벨(고성) 주중=연두, 노벨(고성) 주말·공휴일=분홍, 그 밖의 골프장=하늘색 (자동)
 function trColor(x){
   if(itemCourse(x)!=="노벨")return "blue";
-  const w=new Date(x.date+"T00:00:00").getDay(); return (w===0||w===6)?"pink":"green";
+  return isWd(x)?"green":"pink";
 }
 const tableRows=()=>tableOf(ymd(cur).slice(0,7)).split("\n").filter(l=>l&&!l.startsWith("*")).map(l=>l.split("|"));
 // 예전에 손으로 적은 '주중: 이름' 글은 이제 자동이라 메모에서 뺍니다
 const memoOf=s=>String(s||"").replace(/(주중|주말)\s*:[^/]*(\/|$)/g,"").replace(/\s+/g," ").trim();
-const isWd=x=>{const w=new Date(x.date+"T00:00:00").getDay();return w>0&&w<6};
+// 빨간 날(공휴일·대체공휴일)은 평일이어도 '주말' 양도로 셉니다. 직접 넣은 날은 이름에 '휴일'이 있을 때만(예: 임시공휴일) 빨간 날로 보고, 일반 기념일은 제외합니다
+const isRed=k=>!!HOLIDAYS[k]||state.items.some(i=>i.type==="hol"&&i.date===k&&String(i.lines).includes("휴일"));
+const isWd=x=>{const w=new Date(x.date+"T00:00:00").getDay();return w>0&&w<6&&!isRed(x.date)};
 // 이번 달 양도 현황 (달력의 양도 일정에서 자동 계산)
 function tableData(mk){
   const trs=state.items.filter(x=>x.type==="tr"&&x.date.startsWith(mk)).sort((a,b)=>a.date.localeCompare(b.date));
@@ -670,7 +674,7 @@ function openForm(id,date){
       <label>골프장 (양도 현황에 자동으로 반영됩니다)<select name="course">${courses.map(n=>`<option ${n===curCourse?"selected":""}>${esc(n)}</option>`).join("")}</select></label>
       <label>양도 표시 (예: 양도확정1, 양도요청2)<input name="label" value="${esc(it.label||"양도확정")}"></label>
       <label>양도 받는 분 (비우면 내용에서 자동으로 찾습니다)<input name="person" value="${esc(it.person||"")}" placeholder="${esc(it.id?personOf(it):"예: 홍길동")}"></label>
-      <p style="margin:0;font-size:13px;color:var(--muted)">색은 자동입니다. 노벨(고성) 주중은 연두, 주말은 분홍, 다른 골프장은 하늘색입니다.</p>
+      <p style="margin:0;font-size:13px;color:var(--muted)">색은 자동입니다. 노벨(고성) 주중은 연두, 주말·공휴일은 분홍, 다른 골프장은 하늘색입니다.</p>
     </div>
     <div class="row">
       ${id?`<button type="button" class="btn" id="del" style="margin-right:auto;color:var(--sun)">${auto?"이 날 모임 없음":"삭제"}</button>`:""}
