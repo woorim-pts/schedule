@@ -175,6 +175,21 @@ td.left .memo{color:var(--muted)}
 .rl{display:grid;grid-template-columns:4.6em 1fr;gap:8px;padding:3px 0;border-bottom:1px dashed var(--line)}
 .rl span{color:var(--muted)}
 
+/* 보고 표시 */
+.flags{background:var(--card);border:2px solid var(--sun);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.flags h2{font-size:15px;margin:0 0 6px;color:var(--sun)}
+.fr{display:flex;gap:8px;align-items:center;margin-top:5px}
+.frb{flex:1;min-width:0;display:flex;gap:8px;text-align:left;border:0;background:var(--bg);border-radius:6px;padding:7px 10px;cursor:pointer}
+.fd{font-weight:900;white-space:nowrap}
+.ft{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flb{border:0;background:none;cursor:pointer;font-size:15px;padding:0 4px;opacity:.5;vertical-align:middle;line-height:1}
+.flb.on{opacity:1}
+#dayBox .ev.flg,#dayBox .tr.flg{border-left:4px solid var(--sun);padding-left:4px}
+#cal .flb{display:none}   /* 달력에는 깃발을 띄우지 않습니다 (오늘 일정 상자에서만 누름) */
+.sec{display:block;margin-top:18px;font-size:13px;color:var(--muted)}/* 실행 취소 줄 */
+.toast{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#202124;color:#fff;border-radius:8px;padding:11px 16px;display:flex;gap:18px;align-items:center;z-index:60;box-shadow:0 4px 14px #0006;max-width:calc(100vw - 24px);font-size:15px}
+.toast button{background:none;border:0;color:#8ab4f8;font-weight:700;font-size:15px;cursor:pointer;padding:0;white-space:nowrap}
+
 /* 입력창 */
 .modal{position:fixed;inset:0;background:#0007;display:flex;align-items:center;justify-content:center;z-index:40;padding:12px}
 .modal form{background:var(--bg);padding:20px;border-radius:14px;width:min(460px,100%);max-height:94vh;overflow:auto;display:grid;gap:10px;border:1px solid var(--line)}
@@ -223,6 +238,7 @@ td.left .memo{color:var(--muted)}
   </header>
 
   <div class="next" id="nextBox"></div>
+  <div class="flags" id="flagBox" hidden></div>
   <div id="dayBox"></div>
 
   <div class="bar">
@@ -261,10 +277,12 @@ td.left .memo{color:var(--muted)}
   <section class="lower">
     <div class="sec-h"><h2>정기 모임</h2><button class="btn sm" id="editRules">수정</button></div>
     <div class="rules" id="rules"></div>
+    <label class="sec"><input type="checkbox" id="secTog"> 비서실 도구 보이기 (🚩 보고 표시) · 이 기기에서만 적용됩니다</label>
   </section>
 </div>
 
 <div id="modal" class="modal" hidden></div>
+<div id="toast" class="toast" hidden></div>
 
 <script>
 /* ===== 설정 ===== */
@@ -273,7 +291,7 @@ const CONFIG={
   DB_URL:"https://ceo-schedule-51488-default-rtdb.asia-southeast1.firebasedatabase.app", // 대표님 전용 DB (비서실과 분리)
   PATH:"/ceo.json", LOCAL:"ceo_data"
 };
-const VER=31;
+const VER=34;
 const $=s=>document.querySelector(s);
 const pad=n=>String(n).padStart(2,"0");
 const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -301,9 +319,12 @@ const HOLIDAYS={
  "2027-10-03":"개천절","2027-10-04":"대체공휴일(개천절)","2027-10-09":"한글날","2027-10-11":"대체공휴일(한글날)",
  "2027-12-25":"성탄절","2027-12-27":"대체공휴일(성탄절)"
 };
+// 삭제한 일정·지시사항은 바로 지우지 않고 '삭제됨(gone)' 표시만 해 두어서 실행 취소를 할 수 있습니다 (30일 뒤 완전히 정리)
+const live=()=>state.items.filter(x=>!x.gone);
+const liveNotes=()=>(state.notes||[]).filter(x=>!x.gone);
 // 그날의 공휴일 목록 (내장 + 직접 넣은 것, 같은 이름은 한 번만)
 function holsOn(k){
-  const own=state.items.filter(x=>x.date===k&&x.type==="hol").map(x=>({name:x.lines,id:x.id}));
+  const own=live().filter(x=>x.date===k&&x.type==="hol").map(x=>({name:x.lines,id:x.id}));
   const b=HOLIDAYS[k];
   if(b&&!own.some(o=>o.name===b))own.push({name:b});
   return own;
@@ -351,6 +372,9 @@ function migrate(){
   if(state.rules==null){state.rules=DEFAULT_RULES; ch=true}
   if(!Array.isArray(state.notes)){state.notes=[]; ch=true}
   if(state.sv!==2){state.sv=2; ch=true}
+  // 삭제한 지 30일이 지난 것은 완전히 정리 (다른 기기에서 되살아나지 않게 삭제 기록은 남김)
+  const nowT=Date.now(), old=x=>x.gone&&nowT-(x.gAt||0)>30*864e5, dead=[...state.items,...state.notes].filter(old);
+  if(dead.length){state.del=state.del||{}; dead.forEach(x=>state.del[x.id]=nowT); state.items=state.items.filter(x=>!old(x)); state.notes=state.notes.filter(x=>!old(x)); ch=true}
   return ch;
 }
 // 그 달의 양도 현황 글 (없으면 앞 달의 골프장·가능 횟수만 가져옴)
@@ -383,7 +407,7 @@ function mergeStates(a,b){          // a = 이 기기 내용, b = 서버 내용
     return [...m.values()].filter(x=>!(x.id in del)||(x.u||0)>del[x.id])};
   const out={...b,...a,sv:2};
   out.items=pick(a.items,b.items); out.notes=pick(a.notes,b.notes); out.del=del;
-  out.skips={...(b.skips||{}),...(a.skips||{})};
+  out.skips={...(b.skips||{})}; for(const [k,v] of Object.entries(a.skips||{}))if(!(k in out.skips)||Math.abs(v)>=Math.abs(out.skips[k]))out.skips[k]=v;   // 시각이 더 늦은 쪽이 남음 (음수 = 실행 취소)
   const ma=a.tmeta||{}, mb=b.tmeta||{}; out.tmeta={...mb}; for(const [k,v] of Object.entries(ma))out.tmeta[k]=Math.max(out.tmeta[k]||0,v);
   out.tables={...(b.tables||{})}; for(const [k,v] of Object.entries(a.tables||{}))if(!(k in out.tables)||(ma["t:"+k]||0)>=(mb["t:"+k]||0))out.tables[k]=v;
   out.rules=(ma.rules||0)>=(mb.rules||0)?a.rules:b.rules;
@@ -406,6 +430,34 @@ async function save(){
 setInterval(async()=>{ if(!CONFIG.DB_URL||!state||!dbOk||!$("#modal").hidden)return;
   try{ if(await syncMerge()){migrate();saveLocal();render()} }catch{}},15000);
 
+/* ===== 삭제 · 실행 취소 · 보고 표시 ===== */
+let toastT=0;
+function toast(msg,label,fn){
+  const t=$("#toast"); t.innerHTML=`<span>${esc(msg)}</span>${label?`<button type="button" id="toastBtn">${esc(label)}</button>`:""}`;
+  t.hidden=false; clearTimeout(toastT);
+  if(label)$("#toastBtn").onclick=()=>{t.hidden=true;clearTimeout(toastT);fn()};
+  toastT=setTimeout(()=>{t.hidden=true},8000);
+}
+function delItem(id){
+  const it=state.items.find(x=>x.id===id); if(!it)return;
+  const now=Date.now(); it.gone=true; it.gAt=now; it.u=now; save();
+  toast("일정을 삭제했습니다","실행 취소",()=>{const x=state.items.find(y=>y.id===id); if(x){delete x.gone;delete x.gAt;x.u=Date.now();save()}});
+}
+// 보고 표시: 대표님께 말씀드릴 일정에 🚩를 붙였다가, 보고하면 '보고함'으로 뺍니다
+function toggleFlag(id){
+  let it;
+  if(id.startsWith("v:")){   // 정기 모임으로 자동 채워진 일정은 직접 일정으로 바꿔서 표시
+    const v=virtById(id); if(!v)return;
+    it={...v,id:uid()}; delete it.virtual; it.fl=true;
+    state.skips=state.skips||{}; state.skips[id]=Date.now(); state.items.push(it);
+  }else{ it=state.items.find(x=>x.id===id); if(!it)return; it.fl=!it.fl }
+  it.u=Date.now(); save();
+}
+// 비서실 도구(🚩 보고 표시)는 이 기기에서 스위치를 켠 경우에만 보입니다. 대표님 기기에서는 켜지 않으면 아무것도 안 보입니다
+const secOn=()=>{try{return localStorage.getItem("ceo_sec")==="1"}catch{return false}};
+const flagBtn=e=>secOn()?`<button type="button" class="flb${e.fl?" on":""}" data-flag="${esc(e.id)}" aria-label="보고 표시" title="보고할 일정으로 표시 (한 번 더 누르면 해제)">${e.fl?"🚩":"⚑"}</button>`:"";
+const flgCls=e=>secOn()&&e.fl?" flg":"";
+
 /* ===== 정기 모임 자동 일정 (예: "첫째 주 목요일" → 매달 그 날짜에 자동으로 나타남) ===== */
 const WD={일:0,월:1,화:2,수:3,목:4,금:5,토:6}, NTH={첫째:1,둘째:2,셋째:3,넷째:4,다섯째:5};
 function parseRule(line){
@@ -426,10 +478,10 @@ function virt(mk){
   const [y,m]=mk.split("-").map(Number), first=new Date(y,m-1,1).getDay(), days=new Date(y,m,0).getDate(), sk=state.skips||{};
   for(const line of String(state.rules||"").split("\n")){
     const r=parseRule(line); if(!r)continue;
-    const real=state.items.filter(x=>x.type==="ceo"&&x.date.startsWith(mk)&&String(x.lines||"").split("\n")[0].trim().startsWith(r.name));
+    const real=live().filter(x=>x.type==="ceo"&&x.date.startsWith(mk)&&String(x.lines||"").split("\n")[0].trim().startsWith(r.name));
     const need=r.nths.length-real.length; if(need<=0)continue;
     r.nths.map(n=>1+((r.wd-first+7)%7)+7*(n-1)).filter(d=>d<=days).map(d=>`${mk}-${pad(d)}`)
-      .filter(k=>!real.some(x=>x.date===k)&&!sk[`v:${k}|${r.name}`]).sort().slice(0,need)
+      .filter(k=>!real.some(x=>x.date===k)&&!(sk[`v:${k}|${r.name}`]>0)).sort().slice(0,need)
       .forEach(k=>out.push({id:`v:${k}|${r.name}`,date:k,type:"ceo",lines:r.name,virtual:true}));   // (박,나,박) 같은 괄호 내용은 달력에 적지 않습니다
   }
   return out;
@@ -441,7 +493,7 @@ const timeKey=x=>{const m=String(x.lines||"").match(/(\d{1,2}):(\d{2})/);return 
 // 며칠 이어지는 일정(종료일이 있는 일정)은 시작일부터 종료일까지 매일 나오고, "2/4일째"처럼 몇 번째 날인지 붙습니다
 const dayDiff=(a,b)=>Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"))/864e5);
 const itemsOn=k=>{
-  const real=state.items.filter(x=>x.date<=k&&(x.end||x.date)>=k).map(x=>
+  const real=live().filter(x=>x.date<=k&&(x.end||x.date)>=k).map(x=>
     (!x.end||x.end<=x.date)?x:{...x,_day:dayDiff(x.date,k)+1,_len:dayDiff(x.date,x.end)+1});
   return real.concat(virt(k.slice(0,7)).filter(x=>x.date===k)).sort((a,b)=>(ORD[a.type]??9)-(ORD[b.type]??9)||timeKey(a).localeCompare(timeKey(b)));
 };
@@ -466,11 +518,11 @@ function evHTML(e){
     const p=personOf(e), L=String(e.lines||"").split("\n");
     if(p&&L[0].includes(p))L[0]=L[0].replace(p,"").replace(/\s+/g," ").trim();
     const sub=L.filter(Boolean).join(" · ");
-    return `<div class="tr ${trColor(e)}" data-edit="${e.id}" tabindex="0"><div><span class="lbl">${esc(dispLabel(e.label))}</span><span class="pn">${esc(p)}</span></div>${sub?`<div class="sub">${esc(sub)}</div>`:""}</div>`;
+    return `<div class="tr ${trColor(e)}${flgCls(e)}" data-edit="${e.id}" tabindex="0"><div><span class="lbl">${esc(dispLabel(e.label))}</span><span class="pn">${esc(p)}</span>${flagBtn(e)}</div>${sub?`<div class="sub">${esc(sub)}</div>`:""}</div>`;
   }
   const lines=String(e.lines||"").split("\n").map(s=>`<div>${esc(s)}</div>`).join("");
   const [cl,nm]=CHIP[e.type]||CHIP.ceo;
-  return `<div class="ev${e.virtual?" auto":""}" data-edit="${esc(e.id)}" tabindex="0"><span class="chip ${cl}">${nm}</span><div class="txt">${lines}${e._len>1?`<span class="dn">${e._day}/${e._len}일째</span>`:""}</div></div>`;
+  return `<div class="ev${e.virtual?" auto":""}${flgCls(e)}" data-edit="${esc(e.id)}" tabindex="0"><span class="chip ${cl}">${nm}</span><div class="txt">${lines}${e._len>1?`<span class="dn">${e._day}/${e._len}일째</span>`:""}${flagBtn(e)}</div></div>`;
 }
 const MLAB={ceo:"대표님",tmp:"임시",visit:"손님방문"};
 // 작은 달력 칸에 쓰는 짧은 글
@@ -503,11 +555,11 @@ const tableRows=()=>tableOf(ymd(cur).slice(0,7)).split("\n").filter(l=>l&&!l.sta
 // 예전에 손으로 적은 '주중: 이름' 글은 이제 자동이라 메모에서 뺍니다
 const memoOf=s=>String(s||"").replace(/(주중|주말)\s*:[^/]*(\/|$)/g,"").replace(/\s+/g," ").trim();
 // 빨간 날(공휴일·대체공휴일)은 평일이어도 '주말' 양도로 셉니다. 직접 넣은 날은 이름에 '휴일'이 있을 때만(예: 임시공휴일) 빨간 날로 보고, 일반 기념일은 제외합니다
-const isRed=k=>!!HOLIDAYS[k]||state.items.some(i=>i.type==="hol"&&i.date===k&&String(i.lines).includes("휴일"));
+const isRed=k=>!!HOLIDAYS[k]||live().some(i=>i.type==="hol"&&i.date===k&&String(i.lines).includes("휴일"));
 const isWd=x=>{const w=new Date(x.date+"T00:00:00").getDay();return w>0&&w<6&&!isRed(x.date)};
 // 이번 달 양도 현황 (달력의 양도 일정에서 자동 계산)
 function tableData(mk){
-  const trs=state.items.filter(x=>x.type==="tr"&&x.date.startsWith(mk)).sort((a,b)=>a.date.localeCompare(b.date));
+  const trs=live().filter(x=>x.type==="tr"&&x.date.startsWith(mk)).sort((a,b)=>a.date.localeCompare(b.date));
   return tableRows().map(r=>{
     const mine=trs.filter(x=>itemCourse(x)===normCourse(r[0])), wdN=mine.filter(isWd), weN=mine.filter(x=>!isWd(x));
     const cap=String(r[1]||"").split("/").map(s=>parseInt(s,10));
@@ -534,7 +586,7 @@ function render(){
   $("#cal").innerHTML=h;
   renderTable(`${y}-${pad(m+1)}`,m);
   renderRules();
-  renderNotes(); renderNext(); renderDay(); renderMini();
+  renderFlags(); renderNotes(); renderNext(); renderDay(); renderMini();
 }
 // 양도 현황: 달력의 양도 일정을 자동으로 세고, 가능 횟수를 채우면 그 숫자가 빨간색 (주중·주말 따로)
 function renderTable(mk,m){
@@ -561,7 +613,7 @@ const monthOf=iso=>{const d=new Date(iso);return isNaN(d)?"":`${d.getFullYear()}
 // 보고 있는 달(mk)에 나올 지시사항: 그 달에 적은 것 + 이전 달에 적었지만 아직 완료 안 된 것
 // 완료한 것은 적은 달부터 완료한 달까지만 보입니다.
 function notesFor(mk){
-  return (state.notes||[]).filter(n=>{const wm=monthOf(n.at); if(!wm||wm>mk)return false;
+  return liveNotes().filter(n=>{const wm=monthOf(n.at); if(!wm||wm>mk)return false;
     if(!n.done)return true; const dm=n.doneAt?monthOf(n.doneAt):wm; return mk<=dm});
 }
 function noteHTML(n,mk){
@@ -572,7 +624,7 @@ function noteHTML(n,mk){
   const wm=monthOf(n.at), carry=!n.done&&wm<mk?`<span class="carry">${+wm.slice(5)}월부터</span>`:"";
   const op=openNotes.has(n.id);
   return `<div class="nt${n.seen?"":" new"}${n.done?" done":""}"><button type="button" class="nhd" data-nopen="${n.id}" aria-expanded="${op}"><span class="from ${esc(n.from)}">${FROM[n.from]||""}</span><span class="ttl">${esc(title)}</span>${carry}<span class="arr">${op?"▲":"▼"}</span></button>`+
-    (op?`<div class="body"><div class="tx">${esc(n.text)}</div><div class="mt">${dt}<span>${fmtAt(n.at)}${n.seen&&!n.done?" · 확인됨":""}${n.done&&n.doneAt?" · 완료 "+fmtAt(n.doneAt):""}</span><span class="acts">${acts}<button type="button" class="btn" data-nact="del" data-nid="${n.id}" style="color:var(--sun)">${delNote===n.id?"정말 삭제":"삭제"}</button></span></div></div>`:"")+`</div>`;
+    (op?`<div class="body"><div class="tx">${esc(n.text)}</div><div class="mt">${dt}<span>${fmtAt(n.at)}${n.seen&&!n.done?" · 확인됨":""}${n.done&&n.doneAt?" · 완료 "+fmtAt(n.doneAt):""}</span><span class="acts">${acts}<button type="button" class="btn" data-nact="del" data-nid="${n.id}" style="color:var(--sun)">삭제</button></span></div></div>`:"")+`</div>`;
 }
 function renderNotes(){
   const mk=`${cur.getFullYear()}-${pad(cur.getMonth()+1)}`;
@@ -582,7 +634,7 @@ function renderNotes(){
     (act.length?act.map(n=>noteHTML(n,mk)).join(""):`<div class="empty-note">남겨진 지시사항이 없습니다.</div>`)+
     (dn.length?`<details${dn.some(n=>openNotes.has(n.id))?" open":""}><summary>완료된 지시사항 ${dn.length}개</summary>${dn.map(n=>noteHTML(n,mk)).join("")}</details>`:"");
   $("#noteAdd").onclick=openNote;
-  const allNew=(state.notes||[]).filter(n=>!n.done&&!n.seen).length, j=$("#noteJump");
+  const allNew=liveNotes().filter(n=>!n.done&&!n.seen).length, j=$("#noteJump");
   j.hidden=!allNew; j.textContent=`지시사항 새 글 ${allNew}`;
   j.onclick=()=>{cur=new Date();cur.setDate(1);render();$("#noteBox").scrollIntoView({behavior:"smooth"})};
 }
@@ -600,6 +652,16 @@ function openNote(){
     state.notes.push({id:uid(),text:String(v.text).trim(),from:v.from,date:v.date||"",at:new Date().toISOString(),seen:false,done:false,u:Date.now()});
     try{localStorage.setItem("ceo_from",v.from)}catch{}
     $("#modal").hidden=true; save()};
+}
+// 🚩 보고할 일정 목록: 표시해 둔 일정을 날짜 순으로 모아 보여주고, 보고하면 '보고함'으로 뺍니다
+function renderFlags(){
+  const L=live().filter(x=>x.fl).sort((a,b)=>a.date.localeCompare(b.date)||timeKey(a).localeCompare(timeKey(b))), box=$("#flagBox");
+  box.hidden=!L.length||!secOn();
+  if(!L.length||!secOn()){box.innerHTML="";return}
+  box.innerHTML=`<h2>🚩 보고할 일정 ${L.length}</h2>`+L.map(e=>{
+    const d=new Date(e.date+"T00:00:00"), kind=e.type==="tr"?"양도":(CHIP[e.type]||CHIP.ceo)[1];
+    const t=e.type==="tr"?`${dispLabel(e.label)} ${personOf(e)}`:String(e.lines||"").split("\n")[0];
+    return `<div class="fr"><button type="button" class="frb" data-sel="${e.date}"><span class="fd">${d.getMonth()+1}/${d.getDate()}(${KDOW[d.getDay()]})</span><span class="ft">${esc(kind+" · "+t)}</span></button><button type="button" class="btn sm" data-flag="${esc(e.id)}">보고함</button></div>`}).join("");
 }
 function renderNext(){
   const t0=ymd(new Date()), base=new Date(t0+"T00:00:00");
@@ -670,6 +732,7 @@ function openForm(id,date){
     <label>날짜<input type="date" name="date" required value="${esc(it.date)}"></label>
     <label id="endlbl" ${it.type==="tr"?"hidden":""}>종료일 (며칠 이어지는 일정만, 아니면 비워 두세요)<input type="date" name="end" value="${esc(it.end||"")}"></label>
     <label>내용 (줄바꿈으로 여러 줄)<textarea name="lines" rows="4" required placeholder="예: 노벨cc 08:34 홍길동&#10;충무코스&quot;노캐디&quot;">${esc(it.lines||"")}</textarea></label>
+    ${secOn()?`<label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input type="checkbox" name="fl" value="1" ${it.fl?"checked":""} style="width:auto"> 🚩 대표님께 보고할 일정으로 표시</label>`:""}
     <div id="trbox" ${it.type==="tr"?"":"hidden"} style="display:grid;gap:10px">
       <label>골프장 (양도 현황에 자동으로 반영됩니다)<select name="course">${courses.map(n=>`<option ${n===curCourse?"selected":""}>${esc(n)}</option>`).join("")}</select></label>
       <label>양도 표시 (예: 양도확정1, 양도요청2)<input name="label" value="${esc(it.label||"양도확정")}"></label>
@@ -683,10 +746,12 @@ function openForm(id,date){
   const f=$("#modal form");
   $("#ftype").onchange=e=>{$("#trbox").hidden=e.target.value!=="tr";$("#endlbl").hidden=e.target.value==="tr"};
   $("#cancel").onclick=()=>$("#modal").hidden=true;
-  if(id)$("#del").onclick=()=>{if($("#del").dataset.ok){
-      if(auto){state.skips=state.skips||{};state.skips[id]=1}else{state.items=state.items.filter(x=>x.id!==id);(state.del=state.del||{})[id]=Date.now()}
-      $("#modal").hidden=true;save()}
-    else{$("#del").dataset.ok=1;$("#del").textContent="한 번 더 누르면 "+(auto?"모임 없음":"삭제")}};
+  // 구글 캘린더처럼 바로 지우고, 아래에 '실행 취소' 줄을 잠깐 보여줍니다
+  if(id)$("#del").onclick=()=>{
+    $("#modal").hidden=true;
+    if(auto){state.skips=state.skips||{};const ts=Date.now();state.skips[id]=ts;save();
+      toast("이 날 모임을 뺐습니다","실행 취소",()=>{state.skips[id]=-Date.now();save()})}
+    else delItem(id)};
   f.onsubmit=e=>{e.preventDefault();
     const v=Object.fromEntries(new FormData(f));
     if(v.type==="tr"||!v.end||v.end<=v.date){delete v.end;delete it.end}   // 종료일은 시작일보다 뒤일 때만 저장
@@ -696,8 +761,8 @@ function openForm(id,date){
       v.course=(courses.find(n=>normCourse(n)===itemCourse({lines:v.lines}))||courses[0]||"")}
     if(v.type!=="tr"){delete v.label;delete v.course;delete v.person;delete it.course;delete it.label;delete it.person;delete it.color}
     else if(!v.person){delete v.person;delete it.person}
-    Object.assign(it,v); it.u=Date.now();
-    if(auto){state.skips=state.skips||{};state.skips[id]=1;delete it.virtual;it.id=uid();state.items.push(it)}   // 옮긴 날짜로 직접 일정을 만들고, 원래 자동 날짜는 빼 둡니다
+    Object.assign(it,v); if(secOn())it.fl=v.fl?true:false; else if(!("fl" in it))delete it.fl; it.u=Date.now();
+    if(auto){state.skips=state.skips||{};state.skips[id]=Date.now();delete it.virtual;it.id=uid();state.items.push(it)}   // 옮긴 날짜로 직접 일정을 만들고, 원래 자동 날짜는 빼 둡니다
     else if(!id){it.id=uid();state.items.push(it)}
     $("#modal").hidden=true;save()};
 }
@@ -717,7 +782,7 @@ function loadXlsx(){return new Promise((res,rej)=>{
   const s=document.createElement("script"); s.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
   s.onload=res; s.onerror=rej; document.head.appendChild(s)})}
 function itemRows(){
-  return [...state.items].sort((a,b)=>a.date.localeCompare(b.date)||0).map(i=>{const tr=i.type==="tr";
+  return [...live()].sort((a,b)=>a.date.localeCompare(b.date)||0).map(i=>{const tr=i.type==="tr";
     return [i.date,KDOW[new Date(i.date+"T00:00:00").getDay()],TYPES[i.type]||i.type,String(i.lines||"").replace(/\n/g," / "),tr?dispLabel(i.label):"",tr?courseName(i):"",tr?personOf(i):"",i.end||""]});
 }
 function downloadBlob(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
@@ -741,7 +806,7 @@ async function exportXlsx(){
     const ws3=XLSX.utils.aoa_to_sheet([["모임","일정"],...String(state.rules||"").split("\n").filter(Boolean).map(l=>{const [a,...r]=l.split("|");return [a,r.join("|")]})]);
     ws3["!cols"]=[{wch:12},{wch:34}];
     XLSX.utils.book_append_sheet(wb,ws3,"정기 모임");
-    const ws4=XLSX.utils.aoa_to_sheet([["남긴 때","남긴 사람","내용","관련 날짜","상태"],...(state.notes||[]).map(n=>[fmtAt(n.at),FROM[n.from]||"",n.text,n.date||"",n.done?"완료":n.seen?"확인됨":"새 글"])]);
+    const ws4=XLSX.utils.aoa_to_sheet([["남긴 때","남긴 사람","내용","관련 날짜","상태"],...liveNotes().map(n=>[fmtAt(n.at),FROM[n.from]||"",n.text,n.date||"",n.done?"완료":n.seen?"확인됨":"새 글"])]);
     ws4["!cols"]=[{wch:14},{wch:10},{wch:50},{wch:12},{wch:8}];
     XLSX.utils.book_append_sheet(wb,ws4,"지시사항");
     XLSX.writeFile(wb,`대표님_스케줄_${ymd(new Date())}.xlsx`);
@@ -780,6 +845,7 @@ function askRestore(file){
 
 /* ===== 이벤트 ===== */
 document.addEventListener("click",e=>{
+  const fg=e.target.closest("[data-flag]"); if(fg){e.stopPropagation();return toggleFlag(fg.dataset.flag)}
   const no=e.target.closest("[data-nopen]");
   if(no){const id=no.dataset.nopen; openNotes.has(id)?openNotes.delete(id):openNotes.add(id); return renderNotes()}
   const na=e.target.closest("[data-nact]");
@@ -789,7 +855,9 @@ document.addEventListener("click",e=>{
     if(a==="seen")n.seen=true;
     else if(a==="done"){n.done=true;n.seen=true;n.doneAt=new Date().toISOString()}
     else if(a==="undo"){n.done=false;delete n.doneAt}
-    else if(a==="del"){ if(delNote===n.id){state.notes=state.notes.filter(x=>x!==n);(state.del=state.del||{})[n.id]=Date.now();delNote=""} else{delNote=n.id;return renderNotes()} }
+    else if(a==="del"){ n.gone=true; n.gAt=Date.now(); save();
+      toast("지시사항을 삭제했습니다","실행 취소",()=>{const x=(state.notes||[]).find(y=>y.id===n.id); if(x){delete x.gone;delete x.gAt;x.u=Date.now();save()}});
+      return }
     return save()}
   const n=e.target.closest("[data-nav]");
   if(n){const k=n.dataset.nav;
@@ -804,6 +872,8 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.dataset&&e.target.dataset.edit)openForm(e.target.dataset.edit) });
 $("#addBtn").onclick=()=>openForm(null,sel);
+$("#secTog").checked=secOn();
+$("#secTog").onchange=e=>{try{localStorage.setItem("ceo_sec",e.target.checked?"1":"0")}catch{} render()};
 $("#xlsx").onclick=exportXlsx;
 $("#backup").onclick=backupNow;
 $("#restore").onclick=()=>$("#restoreFile").click();
